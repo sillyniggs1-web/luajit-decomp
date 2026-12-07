@@ -3,29 +3,44 @@ on: workflow_dispatch
 jobs:
   decompile:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
       - name: Extract tool
         shell: pwsh
         run: 7z x luajit-decomp026.rar -y
+
       - name: Decompile
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force output | Out-Null
           $tool = Join-Path $PWD "luajit-decomp"
+          $env:PATH = "$tool;$env:PATH"
           foreach ($f in Get-ChildItem input -File) {
+            Write-Host "== $($f.Name) ($($f.Length) bytes)"
             Remove-Item "$tool\out.lua","$tool\out2.lua","$tool\test.asm" -ErrorAction SilentlyContinue
             Copy-Item $f.FullName "$tool\test.lua" -Force
-            Start-Process "$tool\decoder_new.exe" -WorkingDirectory $tool -Wait -NoNewWindow
-            if (Test-Path "$tool\out2.lua") {
-              Copy-Item "$tool\out2.lua" "output\$($f.BaseName)-decompiled.lua"
-            } else {
-              Write-Host "Failed: $($f.Name)"
+            Push-Location $tool
+            .\luajit.exe -blg test.lua test.asm
+            Write-Host "luajit exit: $LASTEXITCODE"
+            if (Test-Path test.asm) {
+              Write-Host "asm lines: $((Get-Content test.asm).Count)"
+              Copy-Item test.asm "..\output\$($f.BaseName).asm.txt"
             }
-            if (Test-Path "$tool\test.asm") {
-              Copy-Item "$tool\test.asm" "output\$($f.BaseName).asm.txt"
+            $p = Start-Process .\decoder_new.exe -PassThru
+            if (-not $p.WaitForExit(180000)) {
+              Write-Host "Decoder timed out, killing it"
+              Stop-Process -Id $p.Id -Force
             }
+            if (Test-Path out2.lua) {
+              Copy-Item out2.lua "..\output\$($f.BaseName)-decompiled.lua"
+            } elseif (Test-Path out.lua) {
+              Copy-Item out.lua "..\output\$($f.BaseName)-partial.lua"
+            }
+            Pop-Location
           }
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
