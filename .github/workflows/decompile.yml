@@ -1,48 +1,43 @@
-name: Decompile
-on: workflow_dispatch
+
+name: LuaJIT Decompiler
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  decompile:
+  inspect:
     runs-on: windows-latest
-    timeout-minutes: 15
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Download repository
+        uses: actions/checkout@v4
 
-      - name: Extract tool
-        shell: pwsh
-        run: 7z x luajit-decomp026.rar -y
-
-      - name: Decompile
+      - name: Check executable
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force output | Out-Null
-          $tool = Join-Path $PWD "luajit-decomp"
-          $env:PATH = "$tool;$env:PATH"
-          foreach ($f in Get-ChildItem input -File) {
-            Write-Host "== $($f.Name) ($($f.Length) bytes)"
-            Remove-Item "$tool\out.lua","$tool\out2.lua","$tool\test.asm" -ErrorAction SilentlyContinue
-            Copy-Item $f.FullName "$tool\test.lua" -Force
-            Push-Location $tool
-            .\luajit.exe -blg test.lua test.asm
-            Write-Host "luajit exit: $LASTEXITCODE"
-            if (Test-Path test.asm) {
-              Write-Host "asm lines: $((Get-Content test.asm).Count)"
-              Copy-Item test.asm "..\output\$($f.BaseName).asm.txt"
-            }
-            $p = Start-Process .\decoder_new.exe -PassThru
-            if (-not $p.WaitForExit(180000)) {
-              Write-Host "Decoder timed out, killing it"
-              Stop-Process -Id $p.Id -Force
-            }
-            if (Test-Path out2.lua) {
-              Copy-Item out2.lua "..\output\$($f.BaseName)-decompiled.lua"
-            } elseif (Test-Path out.lua) {
-              Copy-Item out.lua "..\output\$($f.BaseName)-partial.lua"
-            }
-            Pop-Location
+          $exe = ".\tools\luajit-decompiler-v2.exe"
+
+          if (!(Test-Path $exe)) {
+            throw "Decompiler executable not found!"
           }
 
-      - uses: actions/upload-artifact@v4
-        if: always()
+          Write-Host "Executable found."
+
+      - name: Inspect command-line options
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path ".\tools\luajit-decompiler-v2.exe"
+
+          & $exe --help 2>&1 |
+            Out-File -FilePath help.txt
+
+          Get-Content help.txt
+
+      - name: Upload diagnostic report
+        uses: actions/upload-artifact@v4
         with:
-          name: decompiled
-          path: output
+          name: decompiler-help
+          path: help.txt
