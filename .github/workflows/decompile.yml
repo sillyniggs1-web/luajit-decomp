@@ -1,0 +1,33 @@
+name: Decompile
+on: workflow_dispatch
+jobs:
+  decompile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract tool
+        shell: pwsh
+        run: 7z x luajit-decomp026.rar -y
+      - name: Decompile
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force output | Out-Null
+          $tool = Join-Path $PWD "luajit-decomp"
+          foreach ($f in Get-ChildItem input -File) {
+            Remove-Item "$tool\out.lua","$tool\out2.lua","$tool\test.asm" -ErrorAction SilentlyContinue
+            Copy-Item $f.FullName "$tool\test.lua" -Force
+            Start-Process "$tool\decoder_new.exe" -WorkingDirectory $tool -Wait -NoNewWindow
+            if (Test-Path "$tool\out2.lua") {
+              Copy-Item "$tool\out2.lua" "output\$($f.BaseName)-decompiled.lua"
+            } else {
+              Write-Host "Failed: $($f.Name)"
+            }
+            if (Test-Path "$tool\test.asm") {
+              Copy-Item "$tool\test.asm" "output\$($f.BaseName).asm.txt"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decompiled
+          path: output
