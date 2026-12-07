@@ -8,36 +8,71 @@ permissions:
   contents: read
 
 jobs:
-  inspect:
+  decompile:
     runs-on: windows-latest
 
     steps:
-      - name: Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check executable
-        shell: pwsh
-        run: |
-          $exe = ".\tools\luajit-decompiler-v2.exe"
-
-          if (!(Test-Path $exe)) {
-            throw "Decompiler executable not found!"
-          }
-
-          Write-Host "Executable found."
-
-      - name: Inspect command-line options
+      - name: Run LuaJIT Decompiler
         shell: pwsh
         run: |
           $exe = Resolve-Path ".\tools\luajit-decompiler-v2.exe"
+          $files = Get-ChildItem ".\input" -Filter "*.luac" -Recurse
 
-          & $exe --help 2>&1 |
-            Out-File -FilePath help.txt
+          New-Item -ItemType Directory -Force ".\decompiler-results" | Out-Null
 
-          Get-Content help.txt
+          if ($files.Count -eq 0) {
+            throw "No .luac files found in input folder."
+          }
 
-      - name: Upload diagnostic report
+          foreach ($file in $files) {
+            Write-Host "Processing: $($file.Name)"
+
+            $work = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+            New-Item -ItemType Directory -Force $work | Out-Null
+
+            Copy-Item $file.FullName $work
+
+            Push-Location $work
+
+            try {
+              $inputFile = Join-Path $work $file.Name
+              $log = & $exe $inputFile 2>&1
+              $exitCode = $LASTEXITCODE
+
+              $log | Out-File "execution.log"
+
+              $outputs = Get-ChildItem $work -Filter "*.lua" -Recurse
+
+              $destination = Join-Path $env:GITHUB_WORKSPACE "decompiler-results"
+              $destination = Join-Path $destination $file.BaseName
+
+              New-Item -ItemType Directory -Force $destination | Out-Null
+
+              if ($outputs.Count -gt 0) {
+                foreach ($output in $outputs) {
+                  Copy-Item $output.FullName $destination
+                }
+                Write-Host "Lua output found."
+              } else {
+                "No .lua output detected. Exit code: $exitCode" |
+                  Out-File (Join-Path $destination "STATUS.txt")
+              }
+
+              Copy-Item "execution.log" $destination -ErrorAction SilentlyContinue
+            }
+            finally {
+              Pop-Location
+            }
+          }
+
+      - name: Upload decompiler results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: decompiler-help
-          path: help.txt
+          name: decompiled-lua-results
+          path: decompiler-results/
+          if-no-files-found: warn
+          
